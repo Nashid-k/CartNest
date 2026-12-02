@@ -571,8 +571,9 @@ const calculateDiscountedPrice = async (product) => {
 const addToWishlist = async (req, res) => {
   try {
     const userId = req.session.userId;
-    const { productId } = req.query;
+    const { productId } = req.body;
     const product = await Products.findById(productId);
+    if (!product) return res.status(404).send('Product not found');
     
     const { discountedPrice, discountPercent } = await calculateDiscountedPrice(product);
 
@@ -632,7 +633,7 @@ const renderWishlist = async (req, res) => {
 
 const RemoveFromWishlist = async (req, res) => {
   try {
-    const { productId } = req.query;
+    const { productId } = req.body;
     if (req.session.userId) {
       await WishlistItem.findOneAndDelete({
         userId: req.session.userId,

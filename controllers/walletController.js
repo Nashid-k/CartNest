@@ -48,43 +48,8 @@ const renderWallet = async (req, res) => {
 
 
 const addMoneyToWallet = async (req, res) => {
-    try {
-        if (!req.session.userId) {
-            return res.status(401).json({ error: "Unauthorized" });
-        }
-
-        const userId = req.session.userId;
-        const { amount } = req.body;
-
-        const amountFloat = parseFloat(amount);
-
-        if (isNaN(amountFloat) || amountFloat <= 0 || amountFloat > 10000) {
-            req.flash("error", "Invalid amount. Please enter a value between 1 and 10000.");
-            return res.redirect("/wallet");
-        }
-
-        let wallet = await Wallet.findOne({ userId });
-        if (!wallet) {
-            wallet = new Wallet({ userId, balance: 0, transactions: [] });
-        }
-
-        wallet.balance += amountFloat;
-        wallet.transactions.push({
-            amount: amountFloat,
-            transactionMethod: "Credit",
-            date: new Date(),
-            description: "Added to wallet"
-        });
-
-        await wallet.save();
-
-        req.flash("message", `₹${amountFloat.toFixed(2)} added to your wallet successfully`);
-        res.redirect("/wallet");
-    } catch (error) {
-        console.error("Error in addMoneyToWallet:", error);
-        req.flash("error", "Failed to add money. Please try again.");
-        res.redirect("/wallet");
-    }
+    if (!req.session.userId) return res.status(401).json({ error: "Unauthorized" });
+    return res.status(410).json({ error: "Wallet funding is unavailable until it is connected to a verified payment flow." });
 };
 
 module.exports = {

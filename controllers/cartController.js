@@ -1,4 +1,5 @@
 const Products = require("../models/productModel");
+const mongoose = require('mongoose');
 
 const CartItem = require("../models/cartModel");
 const User = require("../models/userModel");
@@ -7,22 +8,13 @@ const Order = require("../models/orderModel");
 const Wallet = require("../models/walletModel");
 const ProductOffer = require('../models/productOffer')
 const CategoryOffer = require('../models/categoryOffer')
-const crypto = require("crypto");
 const Coupon = require("../models/couponModel");
-
-const { razorpay_id, razorpay_secret } = process.env;
-
-const Razorpay = require("razorpay");
-
-const razorpayInstance = new Razorpay({
-  key_id: razorpay_id,
-  key_secret: razorpay_secret,
-});
+const { createOrderForUser, verifyPaymentForUser } = require('../utils/razorpay');
 
 const addToCart = async (req, res) => {
   try {
     const userId = req.session.userId;
-    const { productId } = req.query;
+    const { productId } = req.body;
 
 
     const product = await Products.findById(productId);
@@ -195,16 +187,12 @@ const removeCartItem = async (req, res) => {
       userId,
       "product.productId": productId,
     }).populate("product.productId");
+    if (!cartItem) return res.status(404).json({ success: false, message: "Cart item not found" });
     const product = cartItem.product[0];
     await CartItem.deleteOne({
       userId: userId,
       "product.productId": productId,
     });
-    await Products.updateOne(
-      { _id: product.productId },
-      { $inc: { quantity: product.quantity } }
-    );
-
     res.status(200).json({ success: true });
   } catch (error) {
     res.status(500).json({ success: false, message: "Internal server error" });
@@ -254,7 +242,7 @@ const loadCheckout = async (req, res) => {
       total,
       userData,
       addressData,
-      razorpay_id: process.env.RAZORPAY_ID,
+      razorpay_id: process.env.razorpay_id || process.env.RAZORPAY_KEY_ID,
       deliveryCharge,
       totalProductCount,
     });
@@ -267,6 +255,8 @@ const loadCheckout = async (req, res) => {
 
 
 const placeOrder = async (req, res) => {
+  let claimedCouponId = null;
+  let pendingOrderId = null;
   try {
     const userId = req.session.userId;
 
@@ -277,7 +267,7 @@ const placeOrder = async (req, res) => {
       });
     }
 
-    const { selectedAddress, paymentMethod, subtotal, deliveryCharge, total, couponCode, discount } = req.body;
+    const { selectedAddress, paymentMethod, couponCode } = req.body;
 
     if (!selectedAddress) {
       return res.status(400).json({
@@ -291,6 +281,12 @@ const placeOrder = async (req, res) => {
       });
     }
 
+    if (!['cashOnDelivery', 'wallet', 'razorpay'].includes(paymentMethod)) {
+      return res.status(400).json({ success: false, message: 'Unsupported payment method.' });
+    }
+    const address = await Address.findOne({ _id: selectedAddress, userId: userId.toString() }).select('_id');
+    if (!address) return res.status(400).json({ success: false, message: 'Select one of your saved addresses.' });
+
     const cartItems = await CartItem.find({ userId }).populate("product.productId");
     const cartId = cartItems.map((item) => item._id);
 
@@ -302,10 +298,14 @@ const placeOrder = async (req, res) => {
     }
 
     const orderedItems = [];
-    const currentOffers = await ProductOffer.find();
-    const currentCategoryOffers = await CategoryOffer.find();
+    const now = new Date();
+    const [currentOffers, currentCategoryOffers] = await Promise.all([
+      ProductOffer.find({ startDate: { $lte: now }, endDate: { $gte: now } }),
+      CategoryOffer.find({ startDate: { $lte: now }, endDate: { $gte: now } })
+    ]);
 
     let orderSubtotal = 0;
+    let itemCount = 0;
 
     for (const cartItem of cartItems) {
       for (const productItem of cartItem.product) {
@@ -316,7 +316,10 @@ const placeOrder = async (req, res) => {
             message: `Product not found with ID: ${productItem.productId}`,
           });
         }
-        if (product.quantity < productItem.quantity) {
+        if (!Number.isFinite(product.price) || product.price < 0) {
+          return res.status(409).json({ success: false, message: 'Product price is invalid.' });
+        }
+        if (!Number.isInteger(productItem.quantity) || productItem.quantity < 1 || product.quantity < productItem.quantity || !product.is_listed) {
           return res.status(400).json({
             success: false,
             message: `Insufficient stock for product: ${product.name}`,
@@ -330,22 +333,24 @@ const placeOrder = async (req, res) => {
           offer => offer.productId.toString() === product._id.toString()
         );
         if (productOffer) {
-          appliedDiscount = Math.max(appliedDiscount, productOffer.discountValue);
+          appliedDiscount = Math.max(appliedDiscount, Number(productOffer.discountValue) || 0);
         }
 
         const categoryOffer = currentCategoryOffers.find(
           offer => offer.categoryId.toString() === product.category._id.toString()
         );
         if (categoryOffer) {
-          appliedDiscount = Math.max(appliedDiscount, categoryOffer.discountValue);
+          appliedDiscount = Math.max(appliedDiscount, Number(categoryOffer.discountValue) || 0);
         }
 
+        appliedDiscount = Math.min(100, Math.max(0, appliedDiscount));
         if (appliedDiscount > 0) {
-          discountedPrice = Math.ceil(product.price - (product.price * appliedDiscount) / 100);
+          discountedPrice = Math.max(0, Math.ceil(product.price - (product.price * appliedDiscount) / 100));
         }
 
         const itemTotal = discountedPrice * productItem.quantity;
         orderSubtotal += itemTotal;
+        itemCount += productItem.quantity;
 
         orderedItems.push({
           productId: productItem.productId,
@@ -356,13 +361,38 @@ const placeOrder = async (req, res) => {
           status: 'pending'
         });
 
-        product.quantity -= productItem.quantity;
-        await product.save();
       }
     }
 
-    
-    const discountRatio = discount / orderSubtotal;
+    let deliveryCharge = 0;
+    if (itemCount === 1) {
+      if (orderSubtotal < 10000) deliveryCharge = 25;
+      else if (orderSubtotal < 40000) deliveryCharge = 50;
+      else if (orderSubtotal < 60000) deliveryCharge = 100;
+    }
+
+    let coupon = null;
+    let discount = 0;
+    if (typeof couponCode === 'string' && couponCode.trim()) {
+      coupon = await Coupon.findOne({ code: couponCode.trim(), validity: { $gt: now } });
+      if (!coupon || orderSubtotal < coupon.minPurchaseAmount) {
+        return res.status(400).json({ success: false, message: 'Coupon is invalid, expired, or the order does not meet its minimum.' });
+      }
+      const user = await User.findById(userId).select('usedCoupons');
+      if (!user || user.usedCoupons.some(id => id.toString() === coupon._id.toString())) {
+        return res.status(400).json({ success: false, message: 'Coupon has already been used.' });
+      }
+      if (coupon.discountType === 'percentage' && coupon.discountValue > 0 && coupon.discountValue <= 100) {
+        discount = Math.round(orderSubtotal * coupon.discountValue) / 100;
+      } else if (coupon.discountType === 'fixed' && coupon.discountValue > 0) {
+        discount = Math.min(coupon.discountValue, orderSubtotal);
+      } else {
+        return res.status(400).json({ success: false, message: 'Coupon configuration is invalid.' });
+      }
+      discount = Math.min(orderSubtotal, Math.max(0, discount));
+    }
+
+    const discountRatio = orderSubtotal ? discount / orderSubtotal : 0;
     let distributedDiscount = 0;
     for (const orderedItem of orderedItems) {
       const itemDiscount = Math.floor(orderedItem.totalProductAmount * discountRatio);
@@ -372,103 +402,94 @@ const placeOrder = async (req, res) => {
     }
 
 
-    const orderAmount = orderSubtotal - distributedDiscount + deliveryCharge;
-
-    if (paymentMethod === "wallet") {
-      const userWallet = await Wallet.findOne({ userId });
-
-      if (!userWallet) {
-        return res.status(400).json({
-          success: false,
-          message: "Wallet not found for user.",
-        });
-      }
-
-      if (userWallet.balance < orderAmount) {
-        return res.status(400).json({
-          success: false,
-          message: "Insufficient balance in wallet.",
-        });
-      }
-
-      userWallet.balance -= orderAmount;
-      userWallet.transactions.push({
-        amount: -orderAmount,
-        transactionMethod: "Payment",
-        date: Date.now(),
-      });
-
-      await userWallet.save();
+    const orderAmount = Math.round((orderSubtotal - distributedDiscount + deliveryCharge) * 100) / 100;
+    if (!Number.isFinite(orderAmount) || orderAmount < 0) {
+      return res.status(400).json({ success: false, message: 'Invalid order total.' });
     }
 
-    const orderData = new Order({
-      userId,
-      cartId,
-      orderedItem: orderedItems,
-      orderAmount,
-      orderDate: new Date(),
-      deliveryAddress: selectedAddress,
-      deliveryCharge,
-      paymentMethod,
-      coupon: couponCode,
-      discount, // Store the applied discount amount
-      paymentStatus: paymentMethod !== "razorpay",
-    });
+    let orderData;
+    const dbSession = await mongoose.startSession();
+    try {
+      await dbSession.withTransaction(async () => {
+        if (coupon && paymentMethod !== 'razorpay') {
+          const claim = await User.updateOne(
+            { _id: userId, usedCoupons: { $ne: coupon._id.toString() } },
+            { $addToSet: { usedCoupons: coupon._id.toString() } },
+            { session: dbSession }
+          );
+          if (!claim.modifiedCount) throw Object.assign(new Error('Coupon has already been used.'), { statusCode: 409 });
+          claimedCouponId = coupon._id.toString();
+        }
 
-    await orderData.save();
+        if (paymentMethod !== 'razorpay') {
+          for (const item of orderedItems) {
+            const stock = await Products.updateOne(
+              { _id: item.productId, is_listed: true, quantity: { $gte: item.quantity } },
+              { $inc: { quantity: -item.quantity } },
+              { session: dbSession }
+            );
+            if (!stock.modifiedCount) throw Object.assign(new Error('Some items are out of stock. Please refresh your cart.'), { statusCode: 409 });
+          }
+        }
 
-    await CartItem.deleteMany({ _id: { $in: cartId } });
+        if (paymentMethod === 'wallet') {
+          const wallet = await Wallet.findOneAndUpdate(
+            { userId, balance: { $gte: orderAmount } },
+            { $inc: { balance: -orderAmount }, $push: { transactions: { amount: -orderAmount, transactionMethod: 'Payment', date: new Date() } } },
+            { new: true, session: dbSession }
+          );
+          if (!wallet) throw Object.assign(new Error('Wallet not found or balance is insufficient.'), { statusCode: 400 });
+        }
 
-    const eligibleCoupons = await Coupon.find({
-      minPurchaseAmount: { $lte: orderAmount },
-      validity: { $gt: new Date() }
-    });
-
-    if (eligibleCoupons.length > 0) {
-      const user = await User.findById(userId);
-
-      const newCoupons = eligibleCoupons.filter(coupon =>
-        !user.availableCoupons.some(availableCoupon =>
-          availableCoupon.couponCode === coupon.code
-        )
-      );
-
-      if (newCoupons.length > 0) {
-        const couponUpdates = newCoupons.map(coupon => ({
-          couponId: coupon._id,
-          couponCode: coupon.code
-        }));
-
-        await User.findByIdAndUpdate(userId, {
-          $push: { availableCoupons: { $each: couponUpdates } }
+        orderData = new Order({
+          userId, cartId, orderedItem: orderedItems, orderAmount, orderDate: new Date(),
+          deliveryAddress: selectedAddress, deliveryCharge, paymentMethod,
+          coupon: coupon ? coupon.code : undefined,
+          couponId: coupon ? coupon._id : undefined,
+          discount,
+          paymentStatus: paymentMethod !== 'razorpay'
         });
+        await orderData.save({ session: dbSession });
+        if (paymentMethod !== 'razorpay') await CartItem.deleteMany({ _id: { $in: cartId }, userId }, { session: dbSession });
+      });
+    } finally {
+      await dbSession.endSession();
+    }
+    pendingOrderId = orderData._id;
+
+    if (paymentMethod === 'razorpay') {
+      const paymentOrder = await createOrderForUser(orderData._id.toString(), userId.toString());
+      if (paymentOrder.error) {
+        const providerError = new Error(paymentOrder.error);
+        providerError.statusCode = paymentOrder.status;
+        throw providerError;
+      }
+    }
+
+    if (paymentMethod !== 'razorpay') {
+      try {
+        const eligibleCoupons = await Coupon.find({ minPurchaseAmount: { $lte: orderAmount }, validity: { $gt: new Date() } });
+        if (eligibleCoupons.length) {
+          const user = await User.findById(userId).select('availableCoupons');
+          const newCoupons = eligibleCoupons.filter(item => !user.availableCoupons.some(available => available.couponCode === item.code));
+          if (newCoupons.length) {
+            await User.updateOne({ _id: userId }, { $addToSet: { availableCoupons: { $each: newCoupons.map(item => ({ couponId: item._id, couponCode: item.code })) } } });
+          }
+        }
+      } catch (couponAwardError) {
+        console.error('Order saved, coupon award failed:', couponAwardError.message);
       }
     }
 
     if (paymentMethod === "razorpay") {
-      const options = {
-        amount: orderAmount * 100, 
-        currency: "INR",
-        receipt: `order_${orderData._id}`,
-      };
-
-      razorpayInstance.orders.create(options, async (err, order) => {
-        if (err) {
-          console.error(err);
-          return res.status(500).json({
-            success: false,
-            message: "Failed to create Razorpay order.",
-          });
-        }
-
-        res.json({
-          success: true,
-          orderId: orderData._id,
-          razorpayOrderId: order.id,
-          amount: orderAmount * 100,
-          currency: order.currency,
-          key_id: razorpay_id,
-        });
+      const savedOrder = await Order.findById(orderData._id).select('razorpayOrderId');
+      return res.json({
+        success: true,
+        orderId: orderData._id,
+        razorpayOrderId: savedOrder.razorpayOrderId,
+        amount: Math.round(orderAmount * 100),
+        currency: 'INR',
+        key_id: process.env.razorpay_id || process.env.RAZORPAY_KEY_ID,
       });
     } else {
       res.json({
@@ -478,9 +499,13 @@ const placeOrder = async (req, res) => {
     }
   } catch (error) {
     console.error("Error in placeOrder:", error);
-    res.status(500).json({
+    if (pendingOrderId && req.body.paymentMethod === 'razorpay') {
+      await Order.deleteOne({ _id: pendingOrderId, paymentStatus: false }).catch(() => {});
+      if (claimedCouponId) await User.updateOne({ _id: req.session.userId }, { $pull: { usedCoupons: claimedCouponId } }).catch(() => {});
+    }
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: "An error occurred while placing the order.",
+      message: error.statusCode ? error.message : "An error occurred while placing the order.",
     });
   }
 };
@@ -491,52 +516,14 @@ const placeOrder = async (req, res) => {
 
 const verifyRazorpayPayment = async (req, res) => {
   try {
-    const {
-      razorpay_order_id,
-      razorpay_payment_id,
-      razorpay_signature,
-      orderId,
-    } = req.body;
-
-    const sign = razorpay_order_id + "|" + razorpay_payment_id;
-    const expectedSign = crypto
-      .createHmac("sha256", razorpay_secret)
-      .update(sign.toString())
-      .digest("hex");
-
-    if (razorpay_signature === expectedSign) {
-      const updatedOrder = await Order.findByIdAndUpdate(
-        orderId,
-        { paymentStatus: true },
-        { new: true }
-      );
-      if (!updatedOrder) {
-        return res.status(404).json({
-          success: false,
-          message: "Order not found.",
-        });
-      }
-
-      const cartItems = await CartItem.find({ userId: updatedOrder.userId });
-      const cartItemIds = cartItems.map((item) => item._id);
-      await CartItem.deleteMany({ _id: { $in: cartItemIds } });
-
-      res.json({
-        success: true,
-        message: "Payment verified successfully.",
-        orderId: orderId,
-      });
-    } else {
-      res.status(400).json({
-        success: false,
-        message: "Payment verification failed. Invalid signature.",
-      });
-    }
+    const result = await verifyPaymentForUser(req.body, req.session.userId);
+    if (result.error) return res.status(result.status).json({ success: false, message: result.error });
+    return res.json({ success: true, message: "Payment verified successfully.", orderId: result.orderId });
   } catch (error) {
-    console.error("Error in verifyRazorpayPayment:", error);
-    res.status(500).json({
+    console.error("Error in verifyRazorpayPayment:", error.message);
+    return res.status(502).json({
       success: false,
-      message: "An error occurred while verifying payment.",
+      message: "Unable to verify payment.",
     });
   }
 };
@@ -623,7 +610,8 @@ const insertCheckoutAddress = async (req, res) => {
 const removeAddress = async (req, res) => {
   try {
     const addressId = req.params.id;
-    await Address.findByIdAndDelete(addressId);
+    const deleted = await Address.findOneAndDelete({ _id: addressId, userId: req.session.userId });
+    if (!deleted) return res.status(404).json({ success: false, message: "Address not found" });
     res.json({ success: true, message: "Address removed successfully" });
   } catch (error) {
     return res.status(500).send({ error: "Internal server error" });
@@ -636,7 +624,7 @@ const applyCoupon = async (req, res) => {
     const userId = req.session.userId;
     const userData = await User.findById(userId);
 
-    if (!userData) res.redirect("/login");
+    if (!userData) return res.status(401).json({ success: false, message: 'Please log in again.' });
 
     const coupon = await Coupon.findOne({ code: couponCode });
 
@@ -645,6 +633,9 @@ const applyCoupon = async (req, res) => {
         success: false,
         message: "Coupon not found",
       });
+    }
+    if (coupon.validity <= new Date()) {
+      return res.status(400).json({ success: false, message: 'Coupon has expired.' });
     }
 
     const isCouponUsed = userData.usedCoupons.includes(coupon._id.toString());
@@ -676,15 +667,16 @@ const applyCoupon = async (req, res) => {
 
     let discount;
     if (coupon.discountType === "percentage") {
-      discount = (coupon.discountValue / 100) * orderAmount;
+      if (coupon.discountValue <= 0 || coupon.discountValue > 100) return res.status(400).json({ success: false, message: 'Coupon configuration is invalid' });
+      discount = Math.round(orderAmount * coupon.discountValue) / 100;
     } else if (coupon.discountType === "fixed") {
-      discount = coupon.discountValue;
+      if (coupon.discountValue <= 0) return res.status(400).json({ success: false, message: 'Coupon configuration is invalid' });
+      discount = Math.min(coupon.discountValue, orderAmount);
+    } else {
+      return res.status(400).json({ success: false, message: 'Coupon configuration is invalid' });
     }
 
     const newTotal = orderAmount - discount;
-
-    userData.usedCoupons.push(coupon._id);
-    await userData.save();
 
     return res.status(200).json({
       success: true,
@@ -704,7 +696,7 @@ const removeCoupon = async (req, res) => {
     const userId = req.session.userId;
     const userData = await User.findById(userId);
 
-    if (!userData) res.redirect("/login");
+    if (!userData) return res.status(401).json({ success: false, message: 'Please log in again.' });
 
     const { couponCode } = req.body;
     const coupon = await Coupon.findOne({ code: couponCode });
@@ -715,21 +707,6 @@ const removeCoupon = async (req, res) => {
         message: "Coupon not found",
       });
     }
-
-    const isCouponUsed = userData.usedCoupons.includes(coupon._id.toString());
-
-    if (!isCouponUsed) {
-      return res.status(400).json({
-        success: false,
-        message: "Coupon has not been used",
-      });
-    }
-
-    // Remove coupon from used coupons
-    userData.usedCoupons = userData.usedCoupons.filter(
-      (usedCoupon) => usedCoupon.toString() !== coupon._id.toString()
-    );
-    await userData.save();
 
     // Recalculate order total without coupon
     const cartItems = await CartItem.find({ userId }).populate(

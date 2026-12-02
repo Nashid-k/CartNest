@@ -14,8 +14,11 @@ const renderLogin = async (req, res) => {
 
 const loadLogout = async (req, res) => {
   try {
-    req.session.destroy()
-    res.redirect("/admin/login");
+    req.session.destroy((error) => {
+      if (error) return res.status(500).send({ error: "Unable to end session" });
+      res.clearCookie('connect.sid');
+      res.redirect("/admin/login");
+    });
   } catch (error) {
     return res.status(500).send({ error: "Internal server error" });
   }
@@ -49,9 +52,15 @@ const verifyLogin = async (req, res) => {
         req.flash("error", "You are not authorized to login");
         return res.redirect("/admin/login");
       } else {
-        req.session.adminId = userData._id;
-        req.session.isAdmin = true;
-        return res.redirect("/admin/dashboard");
+        return req.session.regenerate((sessionError) => {
+          if (sessionError) return res.status(500).send({ error: "Unable to start session" });
+          req.session.adminId = userData._id;
+          req.session.isAdmin = true;
+          req.session.save((saveError) => {
+            if (saveError) return res.status(500).send({ error: "Unable to start session" });
+            return res.redirect("/admin/dashboard");
+          });
+        });
       }
     } else {
       req.flash("error", "Email or password is incorrect");

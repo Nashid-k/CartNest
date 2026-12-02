@@ -45,10 +45,10 @@
                         </td>
                         <td>
                           <div class="btn-group" role="group">
-                            <button onclick="handleAcceptReturn('<%= order._id %>', '<%= item.productId._id %>')" class="btn btn-success" data-bs-toggle="tooltip" data-bs-placement="top" title="Accept Return">
+                            <button onclick="handleAcceptReturn('<%= order._id %>', '<%= item._id %>')" class="btn btn-success" data-bs-toggle="tooltip" data-bs-placement="top" title="Accept Return">
                               <i class="bx bx-check"></i>
                             </button>
-                            <button onclick="handleDeclineReturn('<%= order._id %>', '<%= item.productId._id %>')" class="btn btn-danger" data-bs-toggle="tooltip" data-bs-placement="top" title="Decline Return">
+                            <button onclick="handleDeclineReturn('<%= order._id %>', '<%= item._id %>')" class="btn btn-danger" data-bs-toggle="tooltip" data-bs-placement="top" title="Decline Return">
                               <i class="bx bx-x"></i>
                             </button>
                           </div>
@@ -72,7 +72,7 @@
 <script src="https://unpkg.com/sweetalert/dist/sweetalert.min.js"></script>
 
 <script>
-  async function handleAcceptReturn(orderId, productId) {
+  async function handleAcceptReturn(orderId, orderItemId) {
     const confirmation = await confirmAction('accept');
     if (confirmation) {
       const xhr = new XMLHttpRequest();
@@ -100,11 +100,11 @@
         swal('Error', 'An error occurred while accepting the return', 'error');
       };
 
-      xhr.send(JSON.stringify({ orderId, productId }));
+      xhr.send(JSON.stringify({ orderId, orderItemId }));
     }
   }
 
-  async function handleDeclineReturn(orderId, productId) {
+  async function handleDeclineReturn(orderId, orderItemId) {
     const confirmation = await confirmAction('decline');
     if (confirmation) {
       const xhr = new XMLHttpRequest();
@@ -132,7 +132,7 @@
         swal('Error', 'An error occurred while declining the return', 'error');
       };
 
-      xhr.send(JSON.stringify({ orderId, productId }));
+      xhr.send(JSON.stringify({ orderId, orderItemId }));
     }
   }
 

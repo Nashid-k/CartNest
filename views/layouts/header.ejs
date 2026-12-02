@@ -157,7 +157,7 @@
                                     <a href="/myOrders"><i class="fa fa-shopping-cart"></i> Orders</a>
                                     <a href="/wishlist"><i class="fa fa-heart"></i> Wishlist</a>
                                     <a href="/coupons"><i class="fa fa-tag"></i> Coupon</a>
-                                    <a href="/logout"><i class="fa fa-sign-out"></i> Logout</a>
+                                    <form action="/logout" method="post" class="logout-form"><button type="submit"><i class="fa fa-sign-out"></i> Logout</button></form>
                                 </div>
                             <% } else { %>
                                 <a href="/login" class="droplgn">Login</a>

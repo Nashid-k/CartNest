@@ -1,9 +1,6 @@
 const moment = require('moment');
 const Order=require('../models/orderModel')
 const PDFDocument = require('pdfkit');
-const fs = require('fs');
-const fsPromises = require('fs').promises;
-const path = require('path');
 
 
 const getQueryByDateRange = (dateRange, startDate, endDate) => {
@@ -114,28 +111,30 @@ const renderSalesReport = async (req, res) => {
   
   const downloadSalesReport = async (req, res) => {
     try {
-      const orders = await Order.find().populate('orderedItem.productId').populate('userId');
+      const orders = await Order.find({ paymentStatus: true, 'orderedItem.status': 'delivered' }).populate('orderedItem.productId').populate('userId');
   
       const salesData = orders.flatMap(order =>
-        order.orderedItem.map(item => ({
+        order.orderedItem.filter(item => item.status === 'delivered').map(item => ({
           saleId: order._id,
           customerName: order.userId?.name || 'Unknown',
           productName: item.productId?.name || 'No Product Name',
           quantity: item.quantity,
-          price: item.productId?.price || 0,
-          totalAmount: (item.quantity * (item.productId?.price || 0)),
+          price: item.discountedPrice ?? item.priceAtPurchase ?? 0,
+          totalAmount: item.totalProductAmount || 0,
           saleDate: order.createdAt
         }))
       );
   
       const doc = new PDFDocument({ margin: 50, size: 'A4' });
-      const reportsDir = path.join(__dirname, '../public/reports');
-  
-      await fsPromises.mkdir(reportsDir, { recursive: true });
-  
-      const filePath = path.join(reportsDir, `salesReport_${moment().format('YYYYMMDD_HHmmss')}.pdf`);
-      const writeStream = fs.createWriteStream(filePath);
-      doc.pipe(writeStream);
+      const filename = `salesReport_${moment().format('YYYYMMDD_HHmmss')}.pdf`;
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      doc.on('error', (error) => {
+        console.error('Error generating sales PDF:', error.message);
+        if (!res.headersSent) res.status(500).end('Error generating PDF');
+        else res.destroy(error);
+      });
+      doc.pipe(res);
   
      
       const generateHr = (y) => {
@@ -251,27 +250,10 @@ const renderSalesReport = async (req, res) => {
   
       doc.end();
   
-      writeStream.on('finish', () => {
-        res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename=${path.basename(filePath)}`);
-        res.sendFile(filePath, (err) => {
-          if (err) {
-            console.error("Error sending file:", err);
-            res.status(500).send("Error downloading PDF");
-          }
-         
-          fs.unlinkSync(filePath);
-        });
-      });
-  
-      writeStream.on('error', (err) => {
-        console.error("Error writing PDF:", err);
-        res.status(500).send("Error generating PDF");
-      });
-  
     } catch (error) {
       console.error("Error in downloadSalesReport:", error);
-      res.status(500).send("Internal Server Error");
+      if (!res.headersSent) res.status(500).send("Internal Server Error");
+      else res.destroy(error);
     }
   };
 

@@ -176,8 +176,8 @@ select {
                         <% if (product.quantity == 0) { %>
                             <a href="#" class="cart-btn" style="background-color: black;"><span class="icon_bag_alt"></span> Out of stock</a>
                         <% } else { %>
-                            <a href="/addToCart?productId=<%= product._id %>" class="cart-btn"><span class="icon_bag_alt"></span> Add to cart</a>
-                            <a href="/addToWishlist?productId=<%= product._id %>" class="cart-btn"><span class="icon_heart_alt"></span></a>
+                            <form action="/addToCart" method="post" style="display:inline"><input type="hidden" name="productId" value="<%= product._id %>"><button type="submit" class="cart-btn"><span class="icon_bag_alt"></span> Add to cart</button></form>
+                            <form action="/addToWishlist" method="post" style="display:inline"><input type="hidden" name="productId" value="<%= product._id %>"><button type="submit" class="cart-btn"><span class="icon_heart_alt"></span></button></form>
                         <% } %>
                     </div>
                     <div class="product__details__widget"></div>

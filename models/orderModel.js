@@ -33,6 +33,7 @@ const orderSchema = new mongoose.Schema({
       type: String,
       default: 'pending'
     },
+    deliveredAt: { type: Date },
     reason: {
       type: String
     },
@@ -70,6 +71,7 @@ const orderSchema = new mongoose.Schema({
   coupon: {
     type: String
   },
+  couponId: { type: mongoose.Schema.Types.ObjectId, ref: 'Coupon' },
   discount: {
     type: Number,
     default: 0
@@ -78,6 +80,12 @@ const orderSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  razorpayOrderId: { type: String },
+  razorpayPaymentId: { type: String },
+  paymentExpired: { type: Boolean, default: false },
+  paymentRefundPending: { type: Boolean, default: false },
+  paymentIssue: { type: String },
+  deliveryRefunded: { type: Boolean, default: false },
 }, {
   timestamps: true
 });
