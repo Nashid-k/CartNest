@@ -136,6 +136,7 @@
       </div>
       <div class="modal-body">
         <form id="returnOrderForm" action="/returnOrder" method="POST">
+          <input type="hidden" name="orderId" value="<%= orderData._id %>">
           <input type="hidden" name="productId" value="<%= specificProduct.productId._id %>">
           <input type="hidden" name="orderItemId" value="<%= specificProduct._id %>">
           <div class="form-group">
@@ -210,6 +211,7 @@
       </div>
       <div class="modal-body">
         <form id="cancelOrderForm" action="/cancelOrder" method="POST">
+          <input type="hidden" name="orderId" value="<%= orderData._id %>">
           <input type="hidden" name="productId" value="<%= specificProduct.productId._id %>">
           <input type="hidden" name="orderItemId" value="<%= specificProduct._id %>">
           <div class="form-group">

@@ -67,7 +67,7 @@
                                             <% } %>
                                         </td>
                                         <td class="wishlist__cart">
-                                            <button class="add-to-cart-btn" onclick="location.href='/addToCart?productId=<%=wishlistItem.product[0].productId._id %>'">Add to Cart</button>
+                                            <form action="/addToCart" method="post" style="display:inline"><input type="hidden" name="productId" value="<%= wishlistItem.product[0].productId._id %>"><button class="add-to-cart-btn" type="submit">Add to Cart</button></form>
                                             <button class="remove-from-wishlist-btn" data-productId="<%= wishlistItem.product[0].productId._id %>">Remove</button>
                                         </td>
                                     </tr>
@@ -110,8 +110,9 @@
                 }).then((result) => {
                     if (result.isConfirmed) {
                         $.ajax({
-                            url: `/removeFromWishlist?productId=${productId}`,
-                            type: 'GET',
+                            url: '/removeFromWishlist',
+                            type: 'POST',
+                            data: { productId },
                             success: function (response) {
                                 Swal.fire(
                                     'Deleted!',

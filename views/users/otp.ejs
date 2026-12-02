@@ -149,13 +149,13 @@
                     } else {
                         timerElement.dataset.timerRunning = false; 
                             clearInterval(timer);
-                        timerElement.innerHTML = '<a href="/resendOtp" class="resend-otp">Resend OTP</a>';
+                        timerElement.innerHTML = '<form action="/resendOtp" method="post"><button type="submit" class="resend-otp btn btn-link p-0">Resend OTP</button></form>';
                       
                 
                     }
                 }, 1000);
             } else if (remainingTime <= 0 || resendLink) {
-                timerElement.innerHTML = '<a href="/resendOtp" class="resend-otp">Resend OTP</a>';
+                timerElement.innerHTML = '<form action="/resendOtp" method="post"><button type="submit" class="resend-otp btn btn-link p-0">Resend OTP</button></form>';
             }
         }
     

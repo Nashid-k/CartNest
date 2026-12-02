@@ -2,19 +2,10 @@ const Products = require('../models/productModel')
 const User = require("../models/userModel");
 const Address = require("../models/userAddress");
 const Order = require("../models/orderModel");
-const Wallet = require("../models/walletModel");
 const Coupons =  require('../models/couponModel')
 const PDFDocument = require('pdfkit');
-const crypto = require('crypto');
-const { razorpay_id, razorpay_secret } = process.env
-const Razorpay = require("razorpay");
-
-
-
-const razorpayInstance = new Razorpay({
-    key_id: razorpay_id,
-    key_secret: razorpay_secret
-})
+const { createOrderForUser, verifyPaymentForUser } = require('../utils/razorpay');
+const { transitionItem } = require('../utils/orderAdjustments');
 
 const renderProfile = async (req, res) => {
     try {
@@ -355,74 +346,17 @@ const renderMyOrder = async (req, res) => {
 
 const cancelOrder = async (req, res) => {
     try {
-        const userId = req.session.userId;
-        const { orderItemId, cancelReason } = req.body;
-
-        if (!userId) {
-            console.log("Unauthorized: No user ID found in session");
-            return res.status(401).json({ error: "Unauthorized" });
-        }
-
-  
-
-        const order = await Order.findOne({ 'orderedItem._id': orderItemId, userId }).populate("orderedItem.productId");
-
-        if (!order) {
-            console.log("Order not found or does not belong to the user");
-            return res.status(404).json({ error: "Order not found or does not belong to the user" });
-        }
-
-        const orderedItem = order.orderedItem.find(item => item._id.toString() === orderItemId);
-
-        if (!orderedItem) {
-            console.log("Ordered item not found");
-            return res.status(404).json({ error: "Ordered item not found" });
-        }
-
-        if (orderedItem.status === "Cancelled") {
-            console.log("Product is already cancelled");
-            return res.status(400).json({ error: "Product is already cancelled" });
-        }
-
-        
-        const baseRefundAmount = orderedItem.discountedPrice ? orderedItem.discountedPrice * orderedItem.quantity: orderedItem.totalProductAmount* orderedItem.quantity;
-        const refundAmount = order.deliveryCharge ? baseRefundAmount + order.deliveryCharge : baseRefundAmount;
-
-
-        orderedItem.status = "Cancelled";
-        orderedItem.reason = cancelReason;
-        await order.save();
-
-        if (order.paymentMethod !== "cashOnDelivery") {
-            const userWallet = await Wallet.findOne({ userId });
-            if (!userWallet) {
-                console.log("Wallet not found for user");
-                return res.status(404).json({ error: "Wallet not found" });
-            }
-
-            userWallet.balance += refundAmount;
-            userWallet.transactions.push({
-                amount: refundAmount,
-                transactionMethod: "Refund",
-                date: new Date(),
-            });
-            await userWallet.save();
-        }
-
-        const product = await Products.findById(orderedItem.productId._id);
-        if (!product) {
-            console.log("Product not found");
-            return res.status(404).json({ error: "Product not found" });
-        }
-
-        product.quantity += orderedItem.quantity;
-        await product.save();
-
-        res.status(200).json({ success: "Order cancelled successfully", refundAmount: order.paymentMethod !== "cashOnDelivery" ? refundAmount : 0 });
-
+        const result = await transitionItem({
+            orderId: req.body.orderId,
+            orderItemId: req.body.orderItemId,
+            userId: req.session.userId,
+            action: 'cancel',
+            reason: req.body.cancelReason
+        });
+        return res.status(200).json({ success: "Order item cancelled successfully", refundAmount: result.refundAmount });
     } catch (error) {
-        console.log(error.message);
-        res.status(500).json({ error: "Internal server error" });
+        console.error('Order cancellation failed:', error.message);
+        return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : "Internal server error" });
     }
 };
 
@@ -431,42 +365,17 @@ const cancelOrder = async (req, res) => {
 
 const returnOrderRequest = async (req, res) => {
     try {
-        const userId = req.session.userId;
-        const { orderItemId, productId, returnReason } = req.body;
-
-        if (!userId) {
-            return res.status(401).json({ error: "Unauthorized" });
-        }
-
-        const order = await Order.findOne({ 'orderedItem._id': orderItemId, userId }).populate("orderedItem.productId");
-
-        if (!order) {
-            return res.status(404).json({ error: "Order not found or does not belong to the user" });
-        }
-
-
-        const orderedItem = order.orderedItem.find(item => item._id.toString() === orderItemId && item.productId._id.toString() === productId);
-
-        if (!orderedItem) {
-            return res.status(404).json({ error: "Ordered item not found" });
-        }
-
-        if (orderedItem.status === "Returned") {
-            return res.status(400).json({ error: "Product is already Returned" });
-        }
-
-       
-        orderedItem.status = "returnrequested";
-        orderedItem.reason = returnReason;
-
-  
-        await order.save();
-
-        res.status(200).json({ success: "Return request submitted successfully" });
-
+        await transitionItem({
+            orderId: req.body.orderId,
+            orderItemId: req.body.orderItemId,
+            userId: req.session.userId,
+            action: 'request-return',
+            reason: req.body.returnReason
+        });
+        return res.status(200).json({ success: "Return request submitted successfully" });
     } catch (error) {
         console.error("Error returning order:", error.message);
-        res.status(500).json({ error: "Internal server error" });
+        return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : "Internal server error" });
     }
 };
 
@@ -533,93 +442,23 @@ const renderCoupon = async (req, res) => {
 
 const initiatePayment = async (req, res) => {
     try {
-      const { orderId } = req.body;
-  
-
-      const orderDetails = await Order.findById(orderId);
-  
-      if (!orderDetails) {
-        return res.status(404).json({ message: "Order not found" });
-      }
-  
- 
-      if (orderDetails.paymentStatus) {
-        return res.status(400).json({ message: "This order has already been paid" });
-      }
-  
-      const orderAmount = orderDetails.orderAmount;
-  
- 
-      if (orderAmount < 1) {
-        return res.status(400).json({ message: "Order amount must be at least ₹1" });
-      }
-  
-
-      const options = {
-        amount: Math.round(orderAmount * 100), 
-        currency: "INR",
-        receipt: `order_${orderId}`,
-      };
-  
-      razorpayInstance .orders.create(options, async (err, order) => {
-        if (err) {
-          console.error(err);
-          return res.status(500).json({ message: "Failed to create Razorpay order" });
-        }
-  
-        
-        orderDetails.razorpayOrderId = order.id;
-        await orderDetails.save();
-  
-        res.json({
-          success: true,
-          razorpayKey: process.env.RAZORPAY_KEY_ID,
-          amount: order.amount,
-          orderId: order.id,
-        });
-      });
+      const result = await createOrderForUser(req.body.orderId, req.session.userId);
+      if (result.error) return res.status(result.status).json({ success: false, message: result.error });
+      return res.json({ success: true, razorpayKey: result.keyId, amount: result.amount, orderId: result.razorpayOrderId });
     } catch (error) {
-      console.log(error.message);
-      res.status(500).json({ message: "Internal server error" });
+      console.error('Razorpay order creation failed:', error.message);
+      return res.status(502).json({ success: false, message: 'Unable to initiate payment' });
     }
   };
   
 const verifyPayment = async (req, res) => {
     try {
-
-        const { razorpay_order_id, razorpay_payment_id, razorpay_signature, orderId } = req.body;
-
-
-        const sign = razorpay_order_id + "|" + razorpay_payment_id;
-        const expectedSign = crypto.createHmac("sha256", razorpay_secret)
-            .update(sign.toString())
-            .digest("hex");
-
-        if (razorpay_signature === expectedSign) {
-
-            const updatedOrder = await Order.findByIdAndUpdate(orderId, { paymentStatus: true }, { new: true });
-            if (!updatedOrder) {
-                return res.status(404).json({
-                    success: false,
-                    message: "Order not found."
-                });
-            }
-  
-        if (updatedOrder) {
-
-          updatedOrder.paymentStatus = true;
-          await updatedOrder.save();
-  
-          res.json({ success: true, message: "Payment verified and status updated" });
-        } else {
-          res.status(404).json({ success: false, message: "Order not found" });
-        }
-      } else {
-        res.status(400).json({ success: false, message: "Invalid payment verification" });
-      }
+        const result = await verifyPaymentForUser(req.body, req.session.userId);
+        if (result.error) return res.status(result.status).json({ success: false, message: result.error });
+        return res.json({ success: true, message: "Payment verified", orderId: result.orderId });
     } catch (error) {
-      console.error(error);
-      res.status(500).json({ success: false, message: "Internal server error" });
+      console.error('Razorpay verification failed:', error.message);
+      return res.status(502).json({ success: false, message: "Unable to verify payment" });
     }
   };
 
@@ -629,7 +468,7 @@ const verifyPayment = async (req, res) => {
     try {
         const { orderId, productId } = req.params;
 
-        const order = await Order.findById(orderId)
+        const order = await Order.findOne({ _id: orderId, userId: req.session.userId })
             .populate('orderedItem.productId')
             .populate('deliveryAddress');
 
@@ -790,7 +629,7 @@ function generateTableRow(doc, y, item, quantity, unitCost, total) {
 
 const addReview = async(req,res)=>{
     try{
-        const { productId, userId, reviewText, starRating } = req.body;
+        const { productId, reviewText, starRating } = req.body;
 
        
         const product = await Products.findById(productId);
@@ -800,10 +639,20 @@ const addReview = async(req,res)=>{
         }
     
       
+        const rating = Number(starRating);
+        if (!Number.isInteger(rating) || rating < 1 || rating > 5 || typeof reviewText !== 'string' || !reviewText.trim() || reviewText.length > 2000) {
+          return res.status(400).send('Invalid review');
+        }
+        const verifiedPurchase = await Order.exists({
+          userId: req.session.userId,
+          paymentStatus: true,
+          orderedItem: { $elemMatch: { productId, status: 'delivered' } }
+        });
+        if (!verifiedPurchase) return res.status(403).send('A delivered purchase is required to review this product');
         const newReview = {
-          userId,
-          reviewText,
-          starRating
+          userId: req.session.userId,
+          reviewText: reviewText.trim(),
+          starRating: rating
         };
     
       
@@ -813,7 +662,8 @@ const addReview = async(req,res)=>{
         res.status(200).send('Review submitted successfully!');
   
     }catch(error){
-        console.log(error.message)
+        console.error('Review submission failed:', error.message)
+        return res.status(500).send('Unable to submit review')
     }
 }
 

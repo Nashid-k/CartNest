@@ -135,7 +135,7 @@
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ orderId, productId, productStatus })
+      body: JSON.stringify({ orderId, orderItemId: '<%= product._id %>', productStatus })
     })
     .then(response => {
       if (response.ok) {

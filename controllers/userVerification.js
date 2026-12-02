@@ -385,9 +385,14 @@ const verifyLogin = async (req, res) => {
           );
           res.redirect("/otp");
         } else {
-          req.session.userId = userData._id;
-
-          res.redirect("/");
+          req.session.regenerate((sessionError) => {
+            if (sessionError) return res.status(500).send('Unable to start session');
+            req.session.userId = userData._id;
+            req.session.save((saveError) => {
+              if (saveError) return res.status(500).send('Unable to start session');
+              res.redirect("/");
+            });
+          });
         }
       } else {
         req.flash("error", "Email or password is incorrect");
@@ -536,8 +541,11 @@ const renderChangePassword = async (req, res) => {
 
 const logout = async (req, res) => {
   try {
-    req.session.destroy();
-    res.redirect("/");
+    req.session.destroy((error) => {
+      if (error) return res.status(500).send('Unable to end session');
+      res.clearCookie('connect.sid');
+      res.redirect("/");
+    });
   } catch (error) {
     console.log(error.message);
   }

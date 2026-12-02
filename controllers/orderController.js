@@ -1,6 +1,5 @@
-const Products = require("../models/productModel");
 const Order=require('../models/orderModel')
-const Wallet = require('../models/walletModel')
+const { transitionItem } = require('../utils/orderAdjustments');
 
 
 const renderOrders = async (req, res) => {
@@ -35,19 +34,29 @@ const renderOrders = async (req, res) => {
 
 
   const updateOrderStatus = async (req, res) => {
-    const { orderId, productId, productStatus } = req.body;
+    const { orderId, orderItemId, productStatus } = req.body;
     try {
       const order = await Order.findById(orderId);
       if (!order) {
         return res.status(404).json({ message: 'Order not found' });
       }
   
-      const product = order.orderedItem.find(item => item.productId.toString() === productId);
-      if (!product) {
-        return res.status(404).json({ message: 'Product not found in this order' });
+      const item = order.orderedItem.id(orderItemId);
+      if (!item) {
+        return res.status(404).json({ message: 'Order item not found' });
       }
-  
-      product.status = productStatus;
+      const allowedNext = { pending: 'shipped', shipped: 'delivered' };
+      if (allowedNext[item.status] !== productStatus) {
+        return res.status(409).json({ message: 'Invalid order status transition' });
+      }
+      if (order.paymentMethod === 'razorpay' && !order.paymentStatus) {
+        return res.status(409).json({ message: 'Order must be paid before shipment' });
+      }
+      item.status = productStatus;
+      if (productStatus === 'delivered') {
+        item.deliveredAt = new Date();
+        order.deliveryDate = new Date();
+      }
       await order.save();
   
       res.status(200).json({ message: 'Product status updated successfully' });
@@ -64,7 +73,7 @@ const renderOrders = async (req, res) => {
 
   const orderDetails = async (req, res) => {
     try {
-        const { productId, userId ,orderId} = req.query;
+        const { productId, userId, orderId } = req.query;
 
         const order = await Order.findOne({ _id: orderId, userId: userId })
             .populate('orderedItem.productId')
@@ -106,63 +115,12 @@ const renderReturnRequest = async(req,res)=>{
   
   
   const acceptReturn = async (req, res) => {
-    const { orderId, productId } = req.body;
-  
     try {
-      const order = await Order.findById(orderId);
-  
-      if (!order) {
-        return res.status(404).json({ error: 'Order not found' });
-      }
-  
-      const orderedItem = order.orderedItem.find(item => item.productId.toString() === productId);
-  
-      if (!orderedItem) {
-        return res.status(404).json({ error: 'Product not found in order' });
-      }
-  
-      if (orderedItem.status !== 'returnrequested') {
-        return res.status(400).json({ error: 'Order item is not in return requested status' });
-      }
-  
-      orderedItem.status = 'Returned';
-  
-      await order.save();
-
-      const baseRefundAmount = orderedItem.discountedPrice ? orderedItem.discountedPrice * orderedItem.quantity: orderedItem.totalProductAmount* orderedItem.quantity;
-      const refundAmount = order.deliveryCharge ? baseRefundAmount + order.deliveryCharge : baseRefundAmount;
-  
-
-      const userId = order.userId;
-      const userWallet = await Wallet.findOne({ userId });
-  
-      if (!userWallet) {
-        return res.status(404).json({ error: "Wallet not found" });
-      }
-  
-      userWallet.balance += refundAmount;
-      userWallet.transactions.push({
-        amount: refundAmount,
-        transactionMethod: "Refund",
-        date: new Date(),
-      });
-  
-      await userWallet.save();
-  
-      const product = await Products.findById(productId);
-  
-      if (!product) {
-        return res.status(404).json({ error: "Product not found" });
-      }
-  
-      product.quantity += orderedItem.quantity;
-      await product.save();
-  
-      res.status(200).json({ success: 'Return accepted successfully', refundAmount });
-  
+      const result = await transitionItem({ orderId: req.body.orderId, orderItemId: req.body.orderItemId, action: 'accept-return' });
+      return res.status(200).json({ success: 'Return accepted successfully', refundAmount: result.refundAmount });
     } catch (error) {
       console.error('Error accepting return:', error.message);
-      res.status(500).json({ error: 'Internal server error' });
+      return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Internal server error' });
     }
   };
   

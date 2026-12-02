@@ -161,9 +161,9 @@
                             <div class="label new" style="background-color: #36a300;width: 50px; height: 20px;">New</div>
                             <% } %>
                             <ul class="product__hover">
-                                <li><a href="/addToWishlist?productId=<%= product._id %>"><span class="icon_heart_alt"></span></a></li>
+                                <li><form action="/addToWishlist" method="post"><input type="hidden" name="productId" value="<%= product._id %>"><button type="submit" aria-label="Add to wishlist"><span class="icon_heart_alt"></span></button></form></li>
                                 <% if (product.quantity > 0) { %>
-                                <li><a href="/addToCart?productId=<%= product._id %>"><span class="icon_bag_alt"></span></a></li>
+                                    <li><form action="/addToCart" method="post"><input type="hidden" name="productId" value="<%= product._id %>"><button type="submit" aria-label="Add to cart"><span class="icon_bag_alt"></span></button></form></li>
                                 <% } else { %>
                                 <li><span class="icon_bag_alt_disabled"></span></li>
                                 <% } %>
@@ -286,8 +286,8 @@
                                 ${outOfStockLabel}
                                 ${newLabel}
                                 <ul class="product__hover">
-                                    <li><a href="/addToWishlist?productId=${product._id}"><span class="icon_heart_alt"></span></a></li>
-                                    ${product.outOfStock ? '<li><span class="icon_bag_alt_disabled"></span></li>' : `<li><a href="/addToCart?productId=${product._id}"><span class="icon_bag_alt"></span></a></li>`}
+                                    <li><form action="/addToWishlist" method="post"><input type="hidden" name="productId" value="${product._id}"><button type="submit" aria-label="Add to wishlist"><span class="icon_heart_alt"></span></button></form></li>
+                                    ${product.outOfStock ? '<li><span class="icon_bag_alt_disabled"></span></li>' : `<li><form action="/addToCart" method="post"><input type="hidden" name="productId" value="${product._id}"><button type="submit" aria-label="Add to cart"><span class="icon_bag_alt"></span></button></form></li>`}
                                 </ul>
                             </div>
                             <div class="product__item__text">
@@ -371,4 +371,3 @@
         color: white;
     }
     </style>
-    

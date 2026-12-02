@@ -9,6 +9,7 @@ userRoute.set('views','./views/users')
 
 const userAuth = require('../middlewares/userAuth')
 const passport = require('passport')
+const { authLimiter, checkoutLimiter } = require('../middlewares/rateLimits');
 
 /***************************************************** HOME,SHOP,PRODUCT_DETAILS,WOMEN,WISHLIST ***************************************************************************************/
 
@@ -20,8 +21,8 @@ userRoute.get('/women',userController.renderWomen)
 userRoute.get('/mens',userController.renderMens)
 userRoute.get('/sort/:category/:criteria', userController.sortProducts);
 userRoute.get('/wishlist',userController.renderWishlist)
-userRoute.get('/addToWishlist',userController.addToWishlist)
-userRoute.get('/RemoveFromWishlist',userController.RemoveFromWishlist)
+userRoute.post('/addToWishlist',userAuth.is_login,userController.addToWishlist)
+userRoute.post('/removeFromWishlist',userAuth.is_login,userController.RemoveFromWishlist)
 
 
 
@@ -30,20 +31,20 @@ userRoute.get('/RemoveFromWishlist',userController.RemoveFromWishlist)
 /***************************************************** USER SIGNUP,SIGN IN,LOGOUT ,OTP ***************************************************************************************/
 
 userRoute.get('/signUp',userAuth.is_logout,userVerificationController.renderSignUp)
-userRoute.post('/signUp',userVerificationController.insertUser)
+userRoute.post('/signUp',authLimiter,userVerificationController.insertUser)
 userRoute.get('/login',userAuth.is_logout,userVerificationController.renderLogin)
-userRoute.post('/login',userVerificationController.verifyLogin)
-userRoute.get('/logout',userAuth.is_login,userVerificationController.logout)
+userRoute.post('/login',authLimiter,userVerificationController.verifyLogin)
+userRoute.post('/logout',userAuth.is_login,userVerificationController.logout)
 userRoute.get('/forgotPassword',userVerificationController.renderForgotPassword)
-userRoute.post('/findAccount',userVerificationController.findAccount)
-userRoute.post('/verifyAccount',userVerificationController.sendOtp)
+userRoute.post('/findAccount',authLimiter,userVerificationController.findAccount)
+userRoute.post('/verifyAccount',authLimiter,userVerificationController.sendOtp)
 userRoute.get('/resetotp',userVerificationController.loadResetotp)
-userRoute.post('/verifyResetOtp',userVerificationController.verifyResetOtp)
+userRoute.post('/verifyResetOtp',authLimiter,userVerificationController.verifyResetOtp)
 userRoute.get('/changePassword',userVerificationController.renderChangePassword)
-userRoute.post('/resetPassword',userVerificationController.changePassword)
+userRoute.post('/resetPassword',authLimiter,userVerificationController.changePassword)
 userRoute.get('/otp',userAuth.is_logout,userVerificationController.renderOtp)
-userRoute.post('/verifyOTP',userVerificationController.verifyOtp);
-userRoute.get('/resendOtp',userAuth.is_logout,userVerificationController.resendOtp)
+userRoute.post('/verifyOTP',authLimiter,userVerificationController.verifyOtp);
+userRoute.post('/resendOtp',authLimiter,userAuth.is_logout,userVerificationController.resendOtp)
 
 
 userRoute.get('/orderplaced',userAuth.is_login,cartController.renderOrderPlaced)
@@ -100,15 +101,15 @@ userRoute.get('/coupons',userAuth.is_login,profileController.renderCoupon)
 /***************************************************** CART ***************************************************************************************/
 
 userRoute.get('/cart',userAuth.is_login,cartController.renderCart)
-userRoute.get('/addToCart',userAuth.is_login,cartController.addToCart)
+userRoute.post('/addToCart',userAuth.is_login,cartController.addToCart)
 
 userRoute.get('/checkout',userAuth.is_login,cartController.loadCheckout)
 userRoute.post('/updateCartItem',userAuth.is_login,cartController.updateCartItem)
 userRoute.post('/removeCartItem',userAuth.is_login,cartController.removeCartItem)
-userRoute.post('/placeOrder',userAuth.is_login,cartController.placeOrder)
-userRoute.post('/applyCoupon',userAuth.is_login,cartController.applyCoupon)
-userRoute.post('/removeCoupon',userAuth.is_login,cartController.removeCoupon)
-userRoute.post('/verifyRazorpayPayment',userAuth.is_login, cartController.verifyRazorpayPayment);
+userRoute.post('/placeOrder',checkoutLimiter,userAuth.is_login,cartController.placeOrder)
+userRoute.post('/applyCoupon',checkoutLimiter,userAuth.is_login,cartController.applyCoupon)
+userRoute.post('/removeCoupon',checkoutLimiter,userAuth.is_login,cartController.removeCoupon)
+userRoute.post('/verifyRazorpayPayment',checkoutLimiter,userAuth.is_login, cartController.verifyRazorpayPayment);
 userRoute.get('/addNewAddress',userAuth.is_login,cartController.addNewAddress)
 userRoute.post('/addCheckoutAddress',userAuth.is_login,cartController.insertCheckoutAddress)
 userRoute.delete('/removeAddress/:id',userAuth.is_login,cartController.removeAddress)
@@ -125,8 +126,8 @@ userRoute.post('/returnOrder',userAuth.is_login,profileController.returnOrderReq
 userRoute.get('/Wallet',userAuth.is_login,walletController.renderWallet)
 userRoute.post('/add-money',userAuth.is_login,walletController.addMoneyToWallet)
 
-userRoute.post('/initiatePayment',userAuth.is_login,profileController.initiatePayment)
-userRoute.post('/verifyPayment', userAuth.is_login,profileController.verifyPayment)
+userRoute.post('/initiatePayment',checkoutLimiter,userAuth.is_login,profileController.initiatePayment)
+userRoute.post('/verifyPayment',checkoutLimiter,userAuth.is_login,profileController.verifyPayment)
 userRoute.get('/invoice/:orderId/:productId', userAuth.is_login,profileController.generateInvoice);
 userRoute.post('/addReview',userAuth.is_login,profileController.addReview)
 

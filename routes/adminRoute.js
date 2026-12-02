@@ -17,6 +17,9 @@ const productController = require('../controllers/productsController')
 const salesReportController = require('../controllers/salesReportController')
 const offerController = require('../controllers/offerController')
 const orderController = require('../controllers/orderController')
+const { authLimiter, adminLimiter } = require('../middlewares/rateLimits')
+
+adminRoute.use(adminLimiter)
 
 adminRoute.set('views','./views/admin')
 
@@ -24,11 +27,11 @@ adminRoute.set('views','./views/admin')
 
 
 adminRoute.get('/',adminController.renderLogin)
-adminRoute.post('/login',adminController.verifyLogin)
+adminRoute.post('/login',authLimiter,adminController.verifyLogin)
 adminRoute.get('/login',adminController.loadLogin)
 adminRoute.get('/dashboard/data', adminAuth.is_login,adminController.generateData)
 adminRoute.get('/dashboard', adminAuth.is_login,adminController.loadDashboard)
-adminRoute.get('/logout',adminAuth.is_login,adminController.loadLogout)
+adminRoute.post('/logout',adminAuth.is_login,adminController.loadLogout)
 
 
 
@@ -49,7 +52,7 @@ adminRoute.post('/unblock',adminAuth.is_login,adminController.unblockUser)
 
 adminRoute.get('/category',adminAuth.is_login,categoryController.renderCategory)
 adminRoute.get('/addCategory',adminAuth.is_login,categoryController.renderAddCategory)
-adminRoute.post('/insertCategory',upload.single('categoryImage'),categoryController.insertCategory)
+adminRoute.post('/insertCategory',adminAuth.is_login,upload.single('categoryImage'),categoryController.insertCategory)
 adminRoute.get('/editCategory',adminAuth.is_login,categoryController.renderEditCategory)
 adminRoute.put('/updateCategory/:id',adminAuth.is_login,categoryController.updateCategory)
 adminRoute.post('/listCategory',adminAuth.is_login,categoryController.listCategory)
@@ -64,7 +67,7 @@ adminRoute.post('/unlistCategory',adminAuth.is_login,categoryController.unlistCa
 
 adminRoute.get('/products',adminAuth.is_login,productController.renderProducts)
 adminRoute.get('/addProduct',adminAuth.is_login,productController.renderAddProducts)
-adminRoute.post('/insertProduct', productsUpload, productController.insertProducts);
+adminRoute.post('/insertProduct',adminAuth.is_login, productsUpload, productController.insertProducts);
 adminRoute.post('/listProduct',adminAuth.is_login,productController.listProduct)
 adminRoute.post('/unlistProduct',adminAuth.is_login,productController.unlistProduct)
 adminRoute.get('/editProduct',adminAuth.is_login,productController.renderEditProduct)
@@ -76,7 +79,7 @@ adminRoute.put('/updateProduct/:id',adminAuth.is_login,productsUpload,productCon
 
 adminRoute.get('/sales-report',adminAuth.is_login,salesReportController.renderSalesReport)
 adminRoute.post('/sortReport',adminAuth.is_login,salesReportController.sortReport)
-adminRoute.get('/downloadsalesreport',salesReportController.downloadSalesReport)
+adminRoute.get('/downloadsalesreport',adminAuth.is_login,salesReportController.downloadSalesReport)
 
 
 
